@@ -9,3 +9,6 @@
 *.part
 *.zip
 __pycache__/
+
+.wrangler
+_site/
