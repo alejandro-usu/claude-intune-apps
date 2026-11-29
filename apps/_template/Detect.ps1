@@ -10,7 +10,7 @@
 $programFiles = if ($env:ProgramW6432) { $env:ProgramW6432 } else { $env:ProgramFiles }
 
 try {
-    # Example: check a file's version.
+    # Example: check a file's version. (A 32-bit app is under ${env:ProgramFiles(x86)} instead.)
     $exe = Join-Path $programFiles '<Vendor>\<App>\<app>.exe'
     if (-not (Test-Path -LiteralPath $exe)) { exit 1 }
     if ((Get-Item -LiteralPath $exe).VersionInfo.ProductVersion -ne '<VERSION>') { exit 1 }
