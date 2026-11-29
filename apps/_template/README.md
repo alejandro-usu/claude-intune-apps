@@ -4,7 +4,8 @@ One or two sentences on what this installs and anything it configures.
 
 <!-- For an app without scripts: set the install and uninstall commands to the installer's own
 command line, use a built-in detection rule instead of Detect.ps1, and delete source/ and
-Detect.ps1. See apps/Python/3.14/README.md.
+Detect.ps1. See apps/Python/3.14/README.md. `python3 tools/inspect_installer.py <Product>/<Series>`
+suggests the commands for the installer's type, and for an MSI the detection rule.
 Copy this folder to apps/<Product>/<Series>/; the relative links below assume that depth.
 Read "Intune conventions" in the repo README before filling this in. -->
 
@@ -13,6 +14,9 @@ Read "Intune conventions" in the repo README before filling this in. -->
 | `example-<VERSION>-x64.msi` | https://vendor.example.com/downloads/example-<VERSION>-x64.msi | `<sha256>` |
 
 Say where the hash was checked (the vendor's published checksum, a signed release page, etc.).
+
+Microsoft Store: say whether it's listed (`python3 tools/store_check.py "<APP NAME>"`) and, if it
+is, why it's packaged here instead.
 
 ## Build
 
@@ -61,6 +65,7 @@ removing anything `Detect.ps1` checks.)
 Tested on <device>, <date>:
 - [ ] Install from Intune succeeds, and the transcript's `Host Application` is the `Sysnative` PowerShell
 - [ ] Detection reports installed afterwards
+- [ ] `Find-UninstallEntry.ps1 -Name '<APP NAME>'` shows the version, registry (64- or 32-bit) and uninstall command this README uses
 - [ ] A test user signs in and sees what they should (no prompts, settings applied)
 - [ ] Uninstall from Intune succeeds, and detection reports not installed
 - [ ] Reinstall works

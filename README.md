@@ -40,6 +40,14 @@ apps/
 tools/
   build.py            builds one or all apps
   intunewin.py        creates and verifies .intunewin files on any OS
+  msi.py              reads an MSI's product details, for intunewin.py and inspect_installer.py
+  inspect_installer.py
+                      names an installer's type and suggests its Intune commands
+  store_check.py      checks whether an app is in the Microsoft Store
+  Find-UninstallEntry.ps1
+                      for a test device: what an installed app registered, as README rows
+  pin_wheels.py       pins a packages app's wheels (see apps/PythonPackages/3.15)
+  intune_logo.py      makes logo-intune.png from an app's logo.png (see App logos)
 site/
   build.py            generates the website from apps/ (template.html is its page)
 .github/workflows/
@@ -65,7 +73,21 @@ Build output and the download cache are git-ignored:
 
 ## Adding an app
 
-First decide whether the app needs scripts:
+First check whether the Microsoft Store has it:
+
+```sh
+python3 tools/store_check.py "Zoom"
+```
+
+It lists the Store's matches and how each installs: as a Store package or with the vendor's own
+installer, and per user or per machine. If the vendor's own listing installs the way you need,
+add it to Intune as a **Microsoft Store app (new)** instead: there's nothing to package, and
+Intune keeps it up to date. Package it here when it isn't listed or the listing doesn't fit, for
+example because it installs only per user, or the version must be pinned, and say which in the
+app's README. (Checked November 2026: none of this repo's apps are in the Store. Its Python
+listings stop at 3.13 and install per user, and PyCharm isn't there.)
+
+Then decide whether the app needs scripts:
 
 - **No scripts:** the installer's own command line does everything, and Intune can detect it
   with a built-in rule (MSI product code, file version or registry value). Most MSIs and
@@ -81,8 +103,9 @@ Then:
    place. For an app without scripts, delete `source/` and `Detect.ps1`.
 2. Fill in `app.json`:
    - **`downloads`:** each installer's URL and SHA-256. Take the hash from the vendor's
-     published checksum where there is one. Downloaded files land at the top of the package,
-     under the URL's file name, or under `file` if you set it.
+     published checksum where there is one; `python3 tools/inspect_installer.py <URL>`
+     downloads the file and prints its SHA-256 to compare. Downloaded files land at the top of
+     the package, under the URL's file name, or under `file` if you set it.
    - **`version`:** used in the CI artifact name.
    - **`setupFile`:** the file Intune runs. For an app without scripts, that's the installer
      (one of the downloads). With scripts, it's normally `Install.ps1`.
@@ -96,12 +119,17 @@ Then:
    template already handles the 64-bit relaunch, logging to the Intune logs folder, and exit
    codes. Detection should check for the exact version this package installs.
 4. Fill in `README.md` with the Intune settings: the install and uninstall commands, and the
-   detection rule.
+   detection rule. `python3 tools/inspect_installer.py <Product>/<Series>` names the
+   installer's type and prints its commands as README rows, and for an MSI its detection rule
+   too (see [Silent install switches](#silent-install-switches)).
 5. Build it locally (below), or push and let CI build it.
 
 Before assigning a new app widely, test it on one pilot device: install, detection, uninstall,
-and anything that should happen for users (sign in as a test user). The conventions below
-come from what went wrong, or nearly did, while piloting the apps in this repo.
+and anything that should happen for users (sign in as a test user). Copy
+`tools/Find-UninstallEntry.ps1` to the device and run it after installing: it shows what the
+install registered (version, 64- or 32-bit, uninstall command) and prints a registry detection
+rule in the README's format. The conventions below come from what went wrong, or nearly did,
+while piloting the apps in this repo.
 
 ## Intune conventions
 
@@ -128,16 +156,44 @@ come from what went wrong, or nearly did, while piloting the apps in this repo.
 - **Logs** go to `C:\ProgramData\Microsoft\IntuneManagementExtension\Logs\`, so Intune's
   "Collect diagnostics" picks them up.
 
+### Silent install switches
+
+Most installers are made with one of a few tools, and each tool has its own switches.
+`python3 tools/inspect_installer.py` names the tool from markers in the installer and prints
+these commands for it, with a log in the Intune logs folder. Try them on a test device, since
+vendors can change or add switches. The uninstaller's path comes from the app's uninstall entry:
+run `tools/Find-UninstallEntry.ps1` on the test device.
+
+| Installer type | Install | Uninstall | Log |
+|---|---|---|---|
+| MSI | `msiexec /i "<file>.msi" /qn /norestart` | `msiexec /x {<ProductCode>} /qn /norestart` | `/l*v "<log>"` |
+| WiX Burn (an EXE bundling MSIs, like Python's) | `<file>.exe /quiet /norestart` | `<file>.exe /quiet /uninstall`, so the EXE stays in the package | `/log "<log>"` |
+| NSIS | `<file>.exe /S`, with `/D=<folder>` last and unquoted to choose the folder | `"<folder>\Uninstall.exe" /S`, which returns early (see [Uninstall scripts](#uninstall-scripts)) | none as standard |
+| Inno Setup | `<file>.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- /ALLUSERS` | `"<folder>\unins000.exe" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART` | `/LOG="<log>"` |
+| InstallShield | `setup.exe /s /v"/qn /norestart"`; an InstallScript project needs a response file instead (record with `/r`, then `/s /f1"<file>.iss"`) | the app's uninstall entry | in `/v"..."`: `/l*v \"<log>\"` |
+| Advanced Installer | `<file>.exe /exenoui /qn /norestart` | the app's uninstall entry | |
+| InstallAnywhere | `<file>.exe -i silent`, with options in `-f <file>.properties` | the app's uninstall entry | |
+| Squirrel (some Electron apps' `Setup.exe`) | per user only, and updates itself: look for the vendor's machine-wide MSI | | |
+
 ### Detection
 
 - **Check for the exact version the package installs,** so devices with an older version count
   as not installed and get the update.
+- **Except for apps that update themselves** (browsers, Zoom and the like, with their updater
+  left on): compare versions with **Greater than or equal to** instead. With an exact match, a
+  device that has updated fails detection, so Intune runs the old installer again, which fails
+  or downgrades the app. Every app here is pinned to one version, so they match exactly.
 - **Registry rules: always fill in Value name.** Intune doesn't require it, but if it's blank
   the rule compares against the key's empty default value and never matches. The install
   then shows as failed even though it worked.
 - **64-bit apps:** set "Associated with a 32-bit app on 64-bit clients" (rules) and "Run script as
   32-bit process" (custom scripts) to **No**. Otherwise Intune looks under `WOW6432Node` and
   the 32-bit Program Files.
+- **32-bit apps:** set "Associated with a 32-bit app on 64-bit clients" to **Yes**, and write the
+  registry key path without `WOW6432Node`: Intune then looks in the 32-bit registry. A detection
+  script can still run as 64-bit, but then has to look in `${env:ProgramFiles(x86)}`, not the
+  64-bit Program Files the template's `Detect.ps1` checks. `tools/Find-UninstallEntry.ps1`
+  shows which registry an app registered in.
 - **"Failed" right after a successful install usually means detection.** Check the installer's
   own log for a success exit code, then
   `C:\ProgramData\Microsoft\IntuneManagementExtension\Logs\AppWorkload.log` for what the
@@ -202,7 +258,8 @@ come from what went wrong, or nearly did, while piloting the apps in this repo.
 
 ### Locally
 
-Needs Python 3.9+ and `pip install cryptography`.
+Needs Python 3.9+ and `pip install cryptography olefile`. olefile reads MSIs, so only apps whose
+setup file is an MSI need it (and `tools/inspect_installer.py`, on an MSI).
 
 ```sh
 python3 tools/build.py --list              # apps and versions
@@ -216,21 +273,33 @@ python3 tools/build.py --check             # validate every app.json, no downloa
 Downloads are cached in `.cache/downloads/`, so rebuilding doesn't fetch them again. A hash
 mismatch stops the build.
 
-`tools/intunewin.py` writes the same format as Microsoft's Win32 Content Prep Tool. To use
-Microsoft's tool on Windows instead, put the downloaded installers in a folder with the app's
-`source\` files and run `IntuneWinAppUtil.exe -c <folder> -s <setupFile> -o out`.
+`tools/intunewin.py` writes the same format as Microsoft's Win32 Content Prep Tool, including,
+for an MSI setup file, the MSI's details (`MsiInfo`) that Intune uses to pre-fill an MSI
+detection rule's product code. To use Microsoft's tool on Windows instead, put the downloaded
+installers in a folder with the app's `source\` files and run
+`IntuneWinAppUtil.exe -c <folder> -s <setupFile> -o out`.
 
 ### With GitHub Actions
 
 On every push that touches `apps/`, `tools/`, `site/` or the workflow, `build.yml`:
-1. checks every `app.json` and every `.ps1` for syntax errors
+1. checks every `app.json`, and every `.ps1` in `apps/` and `tools/`, for syntax errors
 2. builds the apps whose folders changed, plus the apps that depend on them (`dependsOn`), or
-   all of them when `tools/` or the workflow changed
+   all of them when the build itself changed: `tools/build.py`, `tools/intunewin.py`,
+   `tools/msi.py` or the workflow. The other tools only help write apps, so changing them
+   builds nothing.
 3. on `main` only: publishes a release for each built app with `"release": true`, then
    rebuilds the [website](#website)
 
+To skip the builds for a push, put `[skip build]` in its commit message; the checks and the
+website still run. It's for build changes that can't change an existing package, such as
+support for a kind of installer no app uses yet. For a pull request, put it in the title too:
+GitHub copies the title into the merge commit's message.
+
+The workflow also runs once a day, building nothing, to refresh the website.
+
 To build on demand, open **Actions → Build Intune packages → Run workflow** and enter an app
-name (`Python/3.14`) or `all`. The button only appears once the workflow is on the default branch.
+name (`Python/3.14`), `all`, or `none` to only refresh the website. The button only appears once
+the workflow is on the default branch.
 
 Each package becomes an artifact named `<Product>-<version>`, followed by
 `_<Product>-<version>` of the app it depends on, if any. For example `Python-3.15.2`, or
@@ -253,7 +322,12 @@ changes to the settings, detection script or logo still reach the download.
 ## Website
 
 https://alejandro-usu.github.io/claude-intune-apps/ is generated by `site/build.py` on every
-run of `build.yml` on `main`. It opens with one card per app, newest first by when their current
+run of `build.yml` on `main`, including the daily one that builds nothing, so a CI build drops
+off the site once it expires. Between runs, the page itself hides a build whose expiry time has
+passed. (GitHub pauses a public repository's scheduled runs after 60 days without activity; the
+workflow's page under **Actions** then offers to turn them back on.)
+
+It opens with one card per app, newest first by when their current
 version was committed. Clicking a card shows that app's section and clicking it again hides it;
 select several to compare them side by side. The selection is kept in the URL
 (`…/claude-intune-apps/#python-3-15,python-3-14`), so a comparison can be bookmarked or shared.

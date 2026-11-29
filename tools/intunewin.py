@@ -8,7 +8,11 @@ The output has the same layout as Microsoft's Win32 Content Prep Tool:
           HMAC-SHA256 (32 bytes) | IV (16 bytes) | AES-256-CBC/PKCS7 ciphertext
           The plaintext is a zip of the source folder. The HMAC covers IV + ciphertext.
       IntuneWinPackage/Metadata/Detection.xml
-          Keys, IV, MAC and the SHA-256 digest of the plaintext zip, all base64.
+          Keys, IV, MAC and the SHA-256 digest of the plaintext zip, all base64. For an MSI setup
+          file, like Microsoft's tool: the MSI's product details (MsiInfo, read by msi.py), which
+          Intune uses to pre-fill an MSI detection rule, and the product name as the Name.
+
+MSI setup files need olefile (pip install olefile); nothing else does.
 
 Usage:
     intunewin.py pack   <source_dir> <setup_file> <output_dir>
@@ -73,13 +77,14 @@ def encrypt_file(plain_path, enc_path):
     return key, mac_key, iv, mac.digest(), digest.digest()
 
 
-def detection_xml(setup_file, plain_size, key, mac_key, iv, mac, file_digest):
+def detection_xml(name, setup_file, plain_size, key, mac_key, iv, mac, file_digest, msi_fields=None):
+    """msi_fields: the MsiInfo element's (tag, text) pairs, for an MSI setup file."""
     info = ET.Element("ApplicationInfo", {
         "xmlns:xsd": "http://www.w3.org/2001/XMLSchema",
         "xmlns:xsi": "http://www.w3.org/2001/XMLSchema-instance",
         "ToolVersion": TOOL_VERSION,
     })
-    for tag, value in (("Name", setup_file), ("UnencryptedContentSize", str(plain_size)),
+    for tag, value in (("Name", name), ("UnencryptedContentSize", str(plain_size)),
                        ("FileName", "IntunePackage.intunewin"), ("SetupFile", setup_file)):
         ET.SubElement(info, tag).text = value
     enc = ET.SubElement(info, "EncryptionInfo")
@@ -88,13 +93,37 @@ def detection_xml(setup_file, plain_size, key, mac_key, iv, mac, file_digest):
                        ("ProfileIdentifier", "ProfileVersion1"), ("FileDigest", b64(file_digest)),
                        ("FileDigestAlgorithm", "SHA256")):
         ET.SubElement(enc, tag).text = value
+    if msi_fields:
+        msi_info = ET.SubElement(info, "MsiInfo")
+        for tag, value in msi_fields:
+            ET.SubElement(msi_info, tag).text = value
     ET.indent(info)
     return ET.tostring(info, encoding="utf-8", xml_declaration=True)
 
 
+def msi_metadata(setup_path, setup_file):
+    """(Name, MsiInfo fields) for Detection.xml: the setup file's name and no MsiInfo, except for an
+    MSI, which Microsoft's tool names after its product and describes in MsiInfo."""
+    if not setup_file.lower().endswith(".msi"):
+        return setup_file, None
+    try:
+        import msi  # needs olefile, which only MSI setup files need
+    except ImportError as e:
+        if e.name != "olefile":
+            raise
+        sys.exit("Reading the MSI setup file needs olefile: pip install olefile")
+    try:
+        details = msi.product_details(setup_path)
+    except ValueError as e:
+        sys.exit(str(e))
+    return details["product_name"] or setup_file, msi.msi_info(details)
+
+
 def pack(source_dir, setup_file, output_dir):
-    if not os.path.isfile(os.path.join(source_dir, setup_file)):
+    setup_path = os.path.join(source_dir, setup_file)
+    if not os.path.isfile(setup_path):
         sys.exit(f"Setup file '{setup_file}' not found in '{source_dir}'")
+    name, msi_fields = msi_metadata(setup_path, setup_file)
     os.makedirs(output_dir, exist_ok=True)
     output = os.path.join(output_dir, os.path.splitext(setup_file)[0] + ".intunewin")
 
@@ -105,7 +134,7 @@ def pack(source_dir, setup_file, output_dir):
         zip_folder(source_dir, plain)
         print("Encrypting ...")
         key, mac_key, iv, mac, file_digest = encrypt_file(plain, encrypted)
-        xml = detection_xml(setup_file, os.path.getsize(plain), key, mac_key, iv, mac, file_digest)
+        xml = detection_xml(name, setup_file, os.path.getsize(plain), key, mac_key, iv, mac, file_digest, msi_fields)
         with zipfile.ZipFile(output, "w", zipfile.ZIP_STORED, allowZip64=True) as zf:
             zf.write(encrypted, CONTENTS)
             zf.writestr(METADATA, xml)
@@ -156,8 +185,13 @@ def verify(package):
             names = inner.namelist()
         if root.findtext("SetupFile") not in names:
             sys.exit("FAIL: setup file missing from content")
+        msi_info = root.find("MsiInfo")
+        if root.findtext("SetupFile", "").lower().endswith(".msi") and msi_info is None:
+            sys.exit("FAIL: the setup file is an MSI, but Detection.xml has no MsiInfo")
 
     print(f"OK: {package}  setup file: {root.findtext('SetupFile')}")
+    if msi_info is not None:
+        print(f"  MSI {msi_info.findtext('MsiProductCode')}, version {msi_info.findtext('MsiProductVersion')}")
     for name in names:
         print(f"  {name}")
 
