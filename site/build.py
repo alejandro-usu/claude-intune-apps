@@ -126,6 +126,25 @@ def intune_logo_link(app):
             f'download="{html.escape(slug(app))}-intune-logo.png">Intune logo</a>')
 
 
+def missing_build(app, artifact):
+    """What an app without a current CI build shows instead: how to make one."""
+    return (f'<p class="missing">No current build of {html.escape(artifact)}. Builds expire after 14 days: '
+            f'open <a href="{GITHUB}/actions/workflows/build.yml">Actions → Build Intune packages → Run '
+            f'workflow</a> on {BRANCH} and enter <code>{html.escape(app)}</code>. This page updates when that run '
+            f'finishes.</p>')
+
+
+def unexpired(artifact):
+    """Whether a CI artifact can still be downloaded. GitHub's "expired" flag can lag its expiry time."""
+    if artifact.get("expired"):
+        return False
+    try:
+        expires = datetime.datetime.fromisoformat(artifact.get("expires_at", "").replace("Z", "+00:00"))
+    except ValueError:
+        return True
+    return expires > datetime.datetime.now(datetime.timezone.utc)
+
+
 def download_block(app, manifest, artifact, releases, artifacts):
     contents = bundle_contents(app, manifest)
     logo_link = intune_logo_link(app)
@@ -154,24 +173,25 @@ def download_block(app, manifest, artifact, releases, artifacts):
                 f'time it builds this app on {BRANCH}.</p>')
 
     current = [a for a in artifacts
-               if a.get("name") == artifact and not a.get("expired")
+               if a.get("name") == artifact and unexpired(a)
                and (a.get("workflow_run") or {}).get("head_branch") == BRANCH]
     current.sort(key=lambda a: a.get("created_at", ""), reverse=True)
     if current:
         a = current[0]
         run_id = a["workflow_run"]["id"]
         expires = a.get("expires_at", "")[:10]
-        return (f'<div class="bundle"><a class="button" href="{GITHUB}/actions/runs/{run_id}/artifacts/{a["id"]}">'
+        # The site is rebuilt daily, so a build can expire before the next rebuild. The page then swaps
+        # the download for the note after it, by data-expires (template.html).
+        return (f'<div class="ci-build" data-expires="{html.escape(a.get("expires_at", ""))}">'
+                f'<div class="bundle"><a class="button" href="{GITHUB}/actions/runs/{run_id}/artifacts/{a["id"]}">'
                 f'Download {html.escape(artifact)}.zip</a>{logo_link}'
                 f'<span class="size">{human_size(a.get("size_in_bytes", 0))}</span></div>{contents}'
                 f'<p class="note">CI build from <a href="{GITHUB}/actions/runs/{run_id}">this run</a>. Needs a '
                 f'GitHub sign-in, and expires {html.escape(expires)}. Extract the .zip, then upload the '
                 f'.intunewin to Intune. This app isn\'t published as a release because its installer\'s '
-                f'license doesn\'t allow redistributing it.</p>')
-    return (f'<p class="missing">No current build of {html.escape(artifact)}. Builds expire after 14 days: '
-            f'open <a href="{GITHUB}/actions/workflows/build.yml">Actions → Build Intune packages → Run '
-            f'workflow</a> on {BRANCH} and enter <code>{html.escape(app)}</code>. This page updates when that run '
-            f'finishes.</p>')
+                f'license doesn\'t allow redistributing it.</p></div>'
+                f'<div class="ci-expired" hidden>{missing_build(app, artifact)}</div>')
+    return missing_build(app, artifact)
 
 
 def version_key(version):

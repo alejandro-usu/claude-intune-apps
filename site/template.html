@@ -259,6 +259,16 @@
     clearTimeout(button.resetTimer);
     button.resetTimer = setTimeout(() => { button.textContent = 'Select'; button.classList.remove('done'); }, 2500);
   });
+
+  // CI builds expire after 14 days, and this page is rebuilt daily, so a build can expire before the
+  // next rebuild. Swap it for the note on making a new one.
+  for (const build of document.querySelectorAll('.ci-build[data-expires]')) {
+    if (Date.parse(build.dataset.expires) <= Date.now()) {
+      build.hidden = true;
+      const note = build.nextElementSibling;
+      if (note && note.classList.contains('ci-expired')) note.hidden = false;
+    }
+  }
 </script>
 </body>
 </html>

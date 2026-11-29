@@ -1,8 +1,10 @@
 name: Build Intune packages
 
-# On push: checks every app, then builds only the apps whose folders changed
-# (all apps when tools/ or this workflow changed).
-# On demand (Actions tab → Run workflow): builds the named app, or all of them.
+# On push: checks every app, then builds the apps whose folders changed and the apps that depend
+# on them (all apps when the build itself changed: BUILD_FILES below). "[skip build]" in the pushed
+# commit's message skips the builds; the checks and the site still run.
+# On demand (Actions tab → Run workflow): builds the named app, all of them, or none.
+# Daily: builds nothing and refreshes the site, so it stops offering CI builds once they expire.
 # On main, it also publishes a GitHub Release for apps with "release": true in app.json, and
 # rebuilds the GitHub Pages site (site/) last, so it links to what this run built.
 on:
@@ -12,10 +14,12 @@ on:
       - tools/**
       - site/**
       - .github/workflows/build.yml
+  schedule:
+    - cron: '17 6 * * *'
   workflow_dispatch:
     inputs:
       app:
-        description: App path under apps/ (e.g. Python/3.15 or PyCharm/2026.2-Python3.15), or "all"
+        description: App path under apps/ (e.g. Python/3.15 or PyCharm/2026.2-Python3.15), "all", or "none" to only refresh the site
         required: true
         default: all
 
@@ -45,7 +49,7 @@ jobs:
         shell: pwsh
         run: |
           $failed = $false
-          foreach ($file in Get-ChildItem -Path apps -Recurse -Filter *.ps1) {
+          foreach ($file in Get-ChildItem -Path apps, tools -Recurse -Filter *.ps1) {
             $errors = $null
             [void][System.Management.Automation.Language.Parser]::ParseFile($file.FullName, [ref]$null, [ref]$errors)
             foreach ($e in $errors) {
@@ -61,21 +65,33 @@ jobs:
           EVENT: ${{ github.event_name }}
           INPUT_APP: ${{ inputs.app }}
           BEFORE: ${{ github.event.before }}
+          HEAD_MESSAGE: ${{ github.event.head_commit.message }}
         run: |
           python - <<'EOF'
           import json, os, subprocess, sys
           sys.path.insert(0, "tools")
           import build
 
+          # The files that make the packages: changing one rebuilds every app. The other tools only
+          # help write apps, so changing them builds nothing.
+          BUILD_FILES = {"tools/build.py", "tools/intunewin.py", "tools/msi.py", ".github/workflows/build.yml"}
+
           known = build.app_names()
-          if os.environ["EVENT"] == "workflow_dispatch":
+          event = os.environ["EVENT"]
+          if event == "schedule":
+              apps = []  # only refresh the site
+          elif event == "workflow_dispatch":
               wanted = os.environ["INPUT_APP"].strip()
               if wanted == "all":
                   apps = known
+              elif wanted == "none":
+                  apps = []
               elif wanted in known:
                   apps = [wanted]
               else:
-                  sys.exit(f"Unknown app '{wanted}'. Known apps: {', '.join(known)}")
+                  sys.exit(f"Unknown app '{wanted}'. Known apps: {', '.join(known)}; or all, or none")
+          elif "[skip build]" in os.environ.get("HEAD_MESSAGE", ""):
+              apps = []  # for changes that can't change any existing package
           else:
               before = os.environ.get("BEFORE", "")
               diff = subprocess.run(["git", "diff", "--name-only", before, "HEAD"], capture_output=True, text=True)
@@ -83,7 +99,7 @@ jobs:
                   apps = known  # new branch or unknown base: build everything
               else:
                   changed = diff.stdout.split()
-                  if any(p.startswith(("tools/", ".github/")) for p in changed):
+                  if BUILD_FILES & set(changed):
                       apps = known
                   else:
                       # A changed file belongs to the app whose folder contains it.
@@ -115,7 +131,8 @@ jobs:
         with:
           python-version: '3.12'
 
-      - run: pip install cryptography
+      # olefile reads MSI setup files (tools/msi.py).
+      - run: pip install cryptography olefile
 
       # Downloads the installers, stops on any SHA-256 mismatch, builds and verifies the package.
       - name: Build ${{ matrix.app }}
