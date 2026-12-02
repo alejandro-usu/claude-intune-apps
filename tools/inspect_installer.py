@@ -29,7 +29,6 @@ import shutil
 import struct
 import sys
 import urllib.parse
-import urllib.request
 import zipfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -233,7 +232,7 @@ def download(url):
     os.makedirs(INSPECT_CACHE, exist_ok=True)
     path = os.path.join(INSPECT_CACHE, name)
     print(f"downloading {url}")
-    with urllib.request.urlopen(url) as response, open(path + ".part", "wb") as f:
+    with build.open_url(url) as response, open(path + ".part", "wb") as f:
         shutil.copyfileobj(response, f, build.CHUNK)
     os.replace(path + ".part", path)
     return path, name
