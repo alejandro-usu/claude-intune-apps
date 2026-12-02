@@ -17,6 +17,7 @@ Intune. See [Website](#website).
 | [PythonPackages/3.15](apps/PythonPackages/3.15/) | numpy, matplotlib, pandas, scipy, sympy, dataretrieval and ipykernel, pinned and installed offline into Python 3.15. Depends on Python/3.15. |
 | [PyCharm/2026.2-Python3.14](apps/PyCharm/2026.2-Python3.14/) | PyCharm 2026.2.3, with Python 3.14 as the default interpreter and first-run prompts pre-answered. Depends on Python/3.14. |
 | [PyCharm/2026.2-Python3.15](apps/PyCharm/2026.2-Python3.15/) | The same PyCharm 2026.2.3, with Python 3.15 as the default interpreter. Depends on Python/3.15. Assign only one of the two PyCharm apps to a device. |
+| [BoxTools/4](apps/BoxTools/4/) | Box Tools 4.32.0.1324, machine-wide, which then updates itself. Needs .NET Framework 4.8, which Windows 10 and 11 already have (enforced with a requirement rule). |
 
 ## Layout
 
@@ -218,6 +219,11 @@ run `tools/Find-UninstallEntry.ps1` on the test device.
   example Python 3.14 replacing 3.13). Supersedence acts on assigned apps; an explicit
   assignment removes any doubt and shows its status separately.
 - Company Portal doesn't offer **Uninstall** for an app that has, or is, a dependency.
+- **Prerequisites that are part of Windows** (.NET Framework 4.8 on Windows 10 and 11, WebView2
+  on Windows 11) aren't dependencies. Add a **requirement rule** that checks
+  for them instead, so a device without them shows the app as Not applicable rather than as a
+  failed install. [BoxTools/4](apps/BoxTools/4/#net-framework-48) checks .NET Framework 4.8 this
+  way.
 
 ### Supersedence and updates
 

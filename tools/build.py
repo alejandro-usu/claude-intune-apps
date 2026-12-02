@@ -53,6 +53,8 @@ APPS = os.path.join(REPO, "apps")
 CACHE = os.path.join(REPO, ".cache", "downloads")
 OUT = os.path.join(REPO, "out")
 CHUNK = 4 * 1024 * 1024
+# Some vendors' CDNs refuse Python's default User-Agent ("Python-urllib/3.x"); Box's returns 403.
+USER_AGENT = "claude-intune-apps-build (+https://github.com/alejandro-usu/claude-intune-apps)"
 
 sys.path.insert(0, os.path.join(REPO, "tools"))
 
@@ -181,6 +183,11 @@ def sha256(path):
     return h.hexdigest()
 
 
+def open_url(url):
+    """urlopen with this repo's User-Agent."""
+    return urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": USER_AGENT}))
+
+
 def fetch(dl):
     """Return the path of the cached, hash-checked download."""
     os.makedirs(CACHE, exist_ok=True)
@@ -192,7 +199,7 @@ def fetch(dl):
 
     print(f"  downloading {dl['url']}")
     part = path + ".part"
-    with urllib.request.urlopen(dl["url"]) as response, open(part, "wb") as f:
+    with open_url(dl["url"]) as response, open(part, "wb") as f:
         shutil.copyfileobj(response, f, CHUNK)
     actual = sha256(part)
     if actual != dl["sha256"]:
