@@ -248,14 +248,23 @@ jobs:
             $process = Start-Process cmd.exe -ArgumentList "/c $($entry.QuietUninstallString)" -Wait -PassThru -NoNewWindow
             Write-Output "  exit code $($process.ExitCode)"
           }
-          foreach ($entry in $entries | Where-Object { $_.WindowsInstaller -eq 1 -and $_.PSChildName -match '^\{' }) {
+          # In reverse install order, as Python's own uninstaller does: removing a part runs
+          # python.exe (Executables), so Executables and then Core Interpreter go last. Removed
+          # earlier, every later part fails with 1603.
+          $rank = { if ($_.DisplayName -match 'Core Interpreter') { 2 } elseif ($_.DisplayName -match 'Executables') { 1 } else { 0 } }
+          $failed = @()
+          foreach ($entry in $entries | Where-Object { $_.WindowsInstaller -eq 1 -and $_.PSChildName -match '^\{' } | Sort-Object $rank, DisplayName) {
             if (-not (Test-Path (Join-Path $entry.PSParentPath $entry.PSChildName))) { continue }  # removed with its bundle
             Write-Output "Removing MSI $($entry.DisplayName) $($entry.PSChildName)"
             $process = Start-Process msiexec.exe -ArgumentList "/x $($entry.PSChildName) /qn /norestart" -Wait -PassThru
             Write-Output "  exit code $($process.ExitCode)"
+            if ($process.ExitCode -notin 0, 1605, 3010) { $failed += $entry.DisplayName }
           }
           Get-ChildItem 'HKLM:\SOFTWARE\Python\PythonCore' -ErrorAction SilentlyContinue |
             ForEach-Object { Write-Output "Still registered: Python $($_.PSChildName) ($((Get-ItemProperty $_.PSPath).Version))" }
+          # A half-removed Python breaks the tests in confusing ways (its registry settings point
+          # pip at the old standard library), so stop here instead.
+          if ($failed) { Write-Output "::error::Could not remove: $($failed -join ', ')"; exit 1 }
 
       - name: Install, detect and uninstall ${{ matrix.app }}
         run: python tools/test_app.py "${{ matrix.app }}"
