@@ -66,6 +66,10 @@ itself as it would on a device.
 | Requirement rule (.NET Framework 4.8) | Registry. Key path `HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\NET Framework Setup\NDP\v4\Full`, Value name `Release`, Requirement: Integer comparison, Greater than or equal to `528040`, Associated with a 32-bit app on 64-bit clients: No |
 | Detection rules | Registry rule, below |
 
+When you upload the package, Intune fills in its own `msiexec` install and uninstall commands
+from the MSI. Replace both with the ones above: Intune's have no `/norestart` or log, and its
+uninstall command removes only this exact version (see [Uninstall](#uninstall)).
+
 The name has no version, because Box Tools updates itself (see [Detection rule](#detection-rule)),
 so the version a device runs soon differs from the package's.
 
@@ -166,8 +170,9 @@ start closer to Box's current version, or as soon as a build fails with a SHA-25
    `{BA743183-92C2-4F8F-B27E-B7822CAD2095}` (the `Upgrade` table, or winget's manifest);
    `Uninstall.ps1` relies on it.
 3. In Intune, edit the existing app in place: upload the new `.intunewin`, change the install
-   command's log name and the detection rule's value. Devices already on that version or
-   newer still pass detection, so nothing reinstalls.
+   command's log name and the detection rule's value, and check that both commands still match
+   the table above (Intune fills in its own `msiexec` commands from an MSI). Devices already on
+   that version or newer still pass detection, so nothing reinstalls.
 
 The folder stays `BoxTools/4` for every 4.x release, since each one upgrades the last in place.
 

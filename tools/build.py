@@ -54,7 +54,7 @@ CACHE = os.path.join(REPO, ".cache", "downloads")
 OUT = os.path.join(REPO, "out")
 CHUNK = 4 * 1024 * 1024
 # Some vendors' CDNs refuse Python's default User-Agent ("Python-urllib/3.x"); Box's returns 403.
-USER_AGENT = "claude-intune-apps-build (+https://github.com/alejandro-usu/claude-intune-apps)"
+USER_AGENT = "intune-apps-build (+https://github.com/alejandro-usu/intune-apps)"
 
 sys.path.insert(0, os.path.join(REPO, "tools"))
 
