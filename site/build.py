@@ -38,7 +38,7 @@ sys.path.insert(0, os.path.join(REPO_DIR, "tools"))
 import build  # noqa: E402
 
 SITE_DIR = os.path.dirname(os.path.abspath(__file__))
-REPO = os.environ.get("GITHUB_REPOSITORY", "alejandro-usu/claude-intune-apps")
+REPO = os.environ.get("GITHUB_REPOSITORY", "alejandro-usu/intune-apps")
 BRANCH = "main"
 GITHUB = f"https://github.com/{REPO}"
 
