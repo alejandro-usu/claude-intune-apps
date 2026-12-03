@@ -230,6 +230,24 @@ jobs:
 
       - run: pip install cryptography olefile
 
+      # The runner image installs several Pythons for all users (its tool cache), so the Python
+      # apps would find their version already there, or a newer patch they can't install over. A
+      # device getting these apps doesn't have them. This job runs on setup-python's 3.12, above.
+      - name: Remove the runner's preinstalled Python 3.13 and later
+        shell: pwsh
+        run: |
+          $roots = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall',
+                   'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall'
+          $bundles = Get-ChildItem $roots -ErrorAction SilentlyContinue | Get-ItemProperty |
+            Where-Object { $_.DisplayName -match '^Python 3\.(1[3-9]|[2-9]\d)\.\d+ \((64|32)-bit' -and $_.QuietUninstallString }
+          foreach ($bundle in $bundles) {
+            Write-Output "Removing $($bundle.DisplayName): $($bundle.QuietUninstallString)"
+            $process = Start-Process cmd.exe -ArgumentList "/c $($bundle.QuietUninstallString)" -Wait -PassThru -NoNewWindow
+            Write-Output "  exit code $($process.ExitCode)"
+          }
+          Get-ChildItem 'HKLM:\SOFTWARE\Python\PythonCore' -ErrorAction SilentlyContinue |
+            ForEach-Object { Write-Output "Still registered: Python $($_.PSChildName)" }
+
       - name: Install, detect and uninstall ${{ matrix.app }}
         run: python tools/test_app.py "${{ matrix.app }}"
 

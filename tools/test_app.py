@@ -307,6 +307,9 @@ def main():
 
     shutil.rmtree(WORK, ignore_errors=True)
     os.makedirs(os.path.join(WORK, "runs"))
+    # Every Intune device has this folder (the agent's), and the README commands log to it.
+    # msiexec can't create it: without it, /l*v fails with 1622.
+    os.makedirs(INTUNE_LOGS, exist_ok=True)
     chain, current = [], build.load_manifest(app).get("dependsOn")
     while current:
         chain.insert(0, current)
