@@ -5,6 +5,9 @@ name: Build Intune packages
 # commit's message skips the builds; the checks and the site still run.
 # On demand (Actions tab → Run workflow): builds the named app, all of them, or none.
 # Daily: builds nothing and refreshes the site, so it stops offering CI builds once they expire.
+# Each app it builds is also installed, detected and uninstalled on a Windows runner, the way
+# Intune does it (tools/test_app.py, the test job). The builds, releases and site don't wait for
+# it; a failure shows on the run and the commit.
 # On main, it also publishes a GitHub Release for apps with "release": true in app.json, and
 # rebuilds the GitHub Pages site (site/) last, so it links to what this run built.
 on:
@@ -72,9 +75,10 @@ jobs:
           sys.path.insert(0, "tools")
           import build
 
-          # The files that make the packages: changing one rebuilds every app. The other tools only
-          # help write apps, so changing them builds nothing.
-          BUILD_FILES = {"tools/build.py", "tools/intunewin.py", "tools/msi.py", ".github/workflows/build.yml"}
+          # The files that make and test the packages: changing one rebuilds and retests every app.
+          # The other tools only help write apps, so changing them builds nothing.
+          BUILD_FILES = {"tools/build.py", "tools/intunewin.py", "tools/msi.py", "tools/test_app.py",
+                         ".github/workflows/build.yml"}
 
           known = build.app_names()
           event = os.environ["EVENT"]
@@ -199,6 +203,51 @@ jobs:
               --title "$TAG" --notes "$notes" --latest=false
           fi
           echo "- Published in the [$TAG](https://github.com/$GITHUB_REPOSITORY/releases/tag/$TAG) release." >> "$GITHUB_STEP_SUMMARY"
+
+  # Installs, detects and uninstalls each app the build job builds, on a throwaway Windows runner:
+  # the README's install and uninstall commands run as SYSTEM from 32-bit cmd.exe in the unpacked
+  # package, like the Intune agent runs them, and the README's detection rule (or Detect.ps1) must
+  # say "not installed", then "installed", then "not installed". The app it depends on is installed
+  # first. It builds its own package from the same pinned files, so it doesn't wait for the build
+  # job. See tools/test_app.py for what this can't show (signed-in users, restarts, Intune itself).
+  test:
+    needs: check
+    if: needs.check.outputs.apps != '[]'
+    runs-on: windows-latest
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        app: ${{ fromJSON(needs.check.outputs.apps) }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - run: pip install cryptography olefile
+
+      - name: Install, detect and uninstall ${{ matrix.app }}
+        run: python tools/test_app.py "${{ matrix.app }}"
+
+      # Artifact names can't contain "/".
+      - name: Name the logs
+        id: logs
+        if: always()
+        shell: pwsh
+        run: '"name=test-logs-$("${{ matrix.app }}".Replace("/", "-"))" >> $env:GITHUB_OUTPUT'
+
+      # Each command's output and exit code, and the Intune logs folder (the apps' own logs).
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ${{ steps.logs.outputs.name }}
+          path: out/_test/
+          retention-days: 14
+          if-no-files-found: ignore
 
   # The GitHub Pages site: every app's download, Intune settings and detection, from main.
   # Runs after the builds (or when none were needed), so it links to this run's packages.
