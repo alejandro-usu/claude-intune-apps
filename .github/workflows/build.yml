@@ -238,15 +238,24 @@ jobs:
         run: |
           $roots = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall',
                    'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall'
-          $bundles = Get-ChildItem $roots -ErrorAction SilentlyContinue | Get-ItemProperty |
-            Where-Object { $_.DisplayName -match '^Python 3\.(1[3-9]|[2-9]\d)\.\d+ \((64|32)-bit' -and $_.QuietUninstallString }
-          foreach ($bundle in $bundles) {
-            Write-Output "Removing $($bundle.DisplayName): $($bundle.QuietUninstallString)"
-            $process = Start-Process cmd.exe -ArgumentList "/c $($bundle.QuietUninstallString)" -Wait -PassThru -NoNewWindow
+          $entries = @(Get-ChildItem $roots -ErrorAction SilentlyContinue | Get-ItemProperty |
+            Where-Object { $_.DisplayName -match '^Python 3\.(1[3-9]|[2-9]\d)\.' })
+          $entries | Sort-Object DisplayName | ForEach-Object { Write-Output "Found: $($_.DisplayName) [$($_.PSChildName)]" }
+          # Bundles first (they remove their own MSIs), then any MSI left over. The launcher
+          # ("Python Launcher") doesn't match and stays; the apps handle an existing launcher.
+          foreach ($entry in $entries | Where-Object { $_.QuietUninstallString -and -not $_.WindowsInstaller }) {
+            Write-Output "Removing bundle $($entry.DisplayName)"
+            $process = Start-Process cmd.exe -ArgumentList "/c $($entry.QuietUninstallString)" -Wait -PassThru -NoNewWindow
+            Write-Output "  exit code $($process.ExitCode)"
+          }
+          foreach ($entry in $entries | Where-Object { $_.WindowsInstaller -eq 1 -and $_.PSChildName -match '^\{' }) {
+            if (-not (Test-Path (Join-Path $entry.PSParentPath $entry.PSChildName))) { continue }  # removed with its bundle
+            Write-Output "Removing MSI $($entry.DisplayName) $($entry.PSChildName)"
+            $process = Start-Process msiexec.exe -ArgumentList "/x $($entry.PSChildName) /qn /norestart" -Wait -PassThru
             Write-Output "  exit code $($process.ExitCode)"
           }
           Get-ChildItem 'HKLM:\SOFTWARE\Python\PythonCore' -ErrorAction SilentlyContinue |
-            ForEach-Object { Write-Output "Still registered: Python $($_.PSChildName)" }
+            ForEach-Object { Write-Output "Still registered: Python $($_.PSChildName) ($((Get-ItemProperty $_.PSPath).Version))" }
 
       - name: Install, detect and uninstall ${{ matrix.app }}
         run: python tools/test_app.py "${{ matrix.app }}"
