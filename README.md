@@ -61,6 +61,8 @@ site/
 .github/workflows/
   build.yml           checks every app, builds and tests the ones a push changed, publishes
                       releases and the website
+worker.js, wrangler.jsonc
+                      the Cloudflare Worker that also serves the website (see Website)
 ```
 
 An app is named by its path under `apps/`, such as `Python/3.14`. That's the name `build.py`
@@ -402,6 +404,20 @@ python3 site/build.py      # -> _site/index.html
 ```
 
 One-time setup: in the repo's **Settings → Pages**, set **Source** to **GitHub Actions**.
+
+The site is also at https://alejandro-usu.dev/intune-apps/, served by a Cloudflare Worker
+(`worker.js`, `wrangler.jsonc`) from the copy of `_site/` uploaded with it, so it changes only
+when the Worker is deployed again. The Worker also redirects the path from before the repo was
+renamed, `/claude-intune-apps/`, to the same page there. To deploy it, build the site with
+GitHub's data, as the workflow's `site` job does, then upload it:
+
+```sh
+mkdir -p .cache
+gh api repos/alejandro-usu/intune-apps/releases --paginate --jq '.[] | tojson' > .cache/releases.jsonl
+gh api repos/alejandro-usu/intune-apps/actions/artifacts --paginate --jq '.artifacts[] | tojson' > .cache/artifacts.jsonl
+python3 site/build.py --releases .cache/releases.jsonl --artifacts .cache/artifacts.jsonl
+npx wrangler deploy
+```
 
 ## App logos
 
