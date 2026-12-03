@@ -15,8 +15,11 @@ because Box Tools updates itself and the installed version's product code change
 Box doesn't publish a checksum. The hash matches the one in winget's `Box.BoxTools` 4.32.0.1324
 manifest, which was taken independently from the same URL.
 
-**The URL always serves Box's current release**, and Box doesn't offer versioned links. When Box
-ships a new version, this app no longer builds: `build.py` stops with a SHA-256 mismatch. That's
+**The URL always serves Box's current release.** The installer has no versioned link; the
+versioned packages Box publishes are its updates (see
+[How Box Tools updates itself](#how-box-tools-updates-itself)), which are made for upgrading an
+existing install (they leave out the installer's .NET check, for one). When Box moves this URL
+to a new version, this app no longer builds: `build.py` stops with a SHA-256 mismatch. That's
 the signal to update it (see [Updating](#updating)). Until then, the package already uploaded
 to Intune keeps working.
 
@@ -36,7 +39,13 @@ python3 tools/build.py BoxTools/4
 ```
 
 GitHub Actions also builds it whenever a push changes this folder, and publishes it as the
-**BoxTools-4.32.0.1324** artifact. See the [repo README](../../../README.md).
+**BoxTools-4.32.0.1324-2** artifact. `-2` is the package revision: revision 2 has the
+`Uninstall.ps1` that copes with an update in progress (see [Uninstall](#uninstall)); the
+installer is the same. See the [repo README](../../../README.md).
+
+CI also installs, detects and uninstalls it on a Windows runner (see
+[Windows install tests](../../../README.md#windows-install-tests)), where Box Tools updates
+itself as it would on a device.
 
 ## Intune app settings
 
@@ -83,6 +92,9 @@ or product-code rule would say Box Tools isn't installed, and Intune would reins
 MSI, which the newer one blocks. The registry value is rewritten by every release, so this rule
 keeps working. See [Detection](../../../README.md#detection) in the repo README.
 
+Checked against Box's 4.33.0.1427 update package (December 2026): the same upgrade code, and it
+writes the same `Version` value.
+
 ## .NET Framework 4.8
 
 Box Tools 4.23 and later need .NET Framework 4.8 or later. The MSI checks it itself (launch
@@ -120,6 +132,26 @@ runtime. Box Tools needs no .NET runtime app.
 - **Arm devices:** the MSI also carries Arm64 builds and installs them on Arm64 Windows. To use
   it there, add ARM64 under OS architecture after piloting on one.
 
+## How Box Tools updates itself
+
+The **Box Edit Upgrade Service** reads Box's update manifest,
+https://cdn07.boxcdn.net/BoxEditAutoupdate4.json (the URL is in the service's
+`Box.Edit.UpgradeService.dll`). For Windows it gives:
+
+- `win_version`: the version Box is rolling out
+- `rollout`: the percentage of installs that get it, for a staged rollout. In December 2026
+  4.33.0.1427 was at 25%, so a quarter of devices updated within minutes of installing 4.32,
+  and the rest stayed on 4.32.
+- `win_admin_download_url` and `win_admin_checksum`: the update for machine-wide installs, a
+  versioned link (`https://e3.boxcdn.net/boxedit/upgrades/win/BoxToolsInstaller-AdminUpgrade-<version>.msi.zip`)
+  and its SHA-1
+
+So during a rollout, devices run a mix of versions, all of which pass detection. The installer
+link this app downloads stayed on 4.32.0.1324 while 4.33.0.1427 rolled out; Box seems to move it
+later. Devices need to reach `cdn07.boxcdn.net` and `e3.boxcdn.net` to update.
+
+The manifest is the place to check what's coming: open it in a browser.
+
 ## Updating
 
 Since Box Tools updates itself, there's no rush. Update the package now and then, so new devices
@@ -141,11 +173,22 @@ The folder stays `BoxTools/4` for every 4.x release, since each one upgrades the
 
 ## Uninstall
 
-`Uninstall.ps1` asks Windows Installer for every product with Box Tools' upgrade code
-(`{BA743183-92C2-4F8F-B27E-B7822CAD2095}`), uninstalls each one with msiexec, and then checks that
-none is left, so it removes whatever version the device updated itself to. A plain
-`msiexec /x {product code}` would only remove 4.32.0.1324 and fail with 1605 on a device that has
-updated.
+`Uninstall.ps1` removes whatever version the device updated itself to. A plain
+`msiexec /x {product code}` would only remove 4.32.0.1324, and fail with 1605 on a device that
+has updated. The script:
+
+1. stops the **Box Edit Upgrade Service**, so it can't start an update while Box Tools goes
+2. waits for any installation in progress, such as an update the service already started
+3. asks Windows Installer for every product with Box Tools' upgrade code
+   (`{BA743183-92C2-4F8F-B27E-B7822CAD2095}`) and uninstalls each one with msiexec
+4. checks that no such product is left **and** that the `Version` value the detection rule reads
+   is gone, and goes round again (up to 3 times) if not
+
+Steps 1, 2 and 4 are there because of a race the CI test caught: an uninstall that starts while
+Box Tools is updating itself finds nothing (halfway through, the old version is unregistered
+and the new one isn't yet), reports success, and the new version finishes installing a moment
+later. Revision 1 of this package had that race; Intune would then show the uninstall as failed,
+since detection still finds Box Tools, and retry it later.
 
 Logs, in `C:\ProgramData\Microsoft\IntuneManagementExtension\Logs\`:
 - `BoxTools-Uninstall.log`, the script's transcript
@@ -159,3 +202,5 @@ Logs, in `C:\ProgramData\Microsoft\IntuneManagementExtension\Logs\`:
 | Install fails with 1603 | Open `BoxTools-4.32.0.1324-Install.log` and search for `Return value 3`. A per-user Box Tools in another session or a missing .NET Framework 4.8 are the usual causes. |
 | Install shows as failed but Box Tools is there | Detection. `reg query "HKLM\SOFTWARE\Box\Box Local Com Service" /v Version` should print 4.32.0.1324 or later. |
 | Box Tools doesn't open files for a user | They were signed in during the install. Sign out and back in. |
+| Uninstall fails: "still installed after 3 rounds" | Open `BoxTools-Uninstall.log` for what was left, and the `BoxTools-Uninstall-<product code>.log` msiexec logs next to it. |
+| Uninstall fails: "Another installation is still running" | Something else was installing for 15 minutes. Intune retries the uninstall later. |
