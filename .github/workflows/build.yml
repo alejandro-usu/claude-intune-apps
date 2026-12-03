@@ -5,6 +5,9 @@ name: Build Intune packages
 # commit's message skips the builds; the checks and the site still run.
 # On demand (Actions tab → Run workflow): builds the named app, all of them, or none.
 # Daily: builds nothing and refreshes the site, so it stops offering CI builds once they expire.
+# Each app it builds is also installed, detected and uninstalled on a Windows runner, the way
+# Intune does it (tools/test_app.py, the test job). The builds, releases and site don't wait for
+# it; a failure shows on the run and the commit.
 # On main, it also publishes a GitHub Release for apps with "release": true in app.json, and
 # rebuilds the GitHub Pages site (site/) last, so it links to what this run built.
 on:
@@ -72,9 +75,10 @@ jobs:
           sys.path.insert(0, "tools")
           import build
 
-          # The files that make the packages: changing one rebuilds every app. The other tools only
-          # help write apps, so changing them builds nothing.
-          BUILD_FILES = {"tools/build.py", "tools/intunewin.py", "tools/msi.py", ".github/workflows/build.yml"}
+          # The files that make and test the packages: changing one rebuilds and retests every app.
+          # The other tools only help write apps, so changing them builds nothing.
+          BUILD_FILES = {"tools/build.py", "tools/intunewin.py", "tools/msi.py", "tools/test_app.py",
+                         ".github/workflows/build.yml"}
 
           known = build.app_names()
           event = os.environ["EVENT"]
@@ -199,6 +203,87 @@ jobs:
               --title "$TAG" --notes "$notes" --latest=false
           fi
           echo "- Published in the [$TAG](https://github.com/$GITHUB_REPOSITORY/releases/tag/$TAG) release." >> "$GITHUB_STEP_SUMMARY"
+
+  # Installs, detects and uninstalls each app the build job builds, on a throwaway Windows runner:
+  # the README's install and uninstall commands run as SYSTEM from 32-bit cmd.exe in the unpacked
+  # package, like the Intune agent runs them, and the README's detection rule (or Detect.ps1) must
+  # say "not installed", then "installed", then "not installed". The app it depends on is installed
+  # first. It builds its own package from the same pinned files, so it doesn't wait for the build
+  # job. See tools/test_app.py for what this can't show (signed-in users, restarts, Intune itself).
+  test:
+    needs: check
+    if: needs.check.outputs.apps != '[]'
+    runs-on: windows-latest
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        app: ${{ fromJSON(needs.check.outputs.apps) }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - run: pip install cryptography olefile
+
+      # The runner image installs several Pythons for all users (its tool cache), so the Python
+      # apps would find their version already there, or a newer patch they can't install over. A
+      # device getting these apps doesn't have them. This job runs on setup-python's 3.12, above.
+      - name: Remove the runner's preinstalled Python 3.13 and later
+        shell: pwsh
+        run: |
+          $roots = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall',
+                   'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall'
+          $entries = @(Get-ChildItem $roots -ErrorAction SilentlyContinue | Get-ItemProperty |
+            Where-Object { $_.DisplayName -match '^Python 3\.(1[3-9]|[2-9]\d)\.' })
+          $entries | Sort-Object DisplayName | ForEach-Object { Write-Output "Found: $($_.DisplayName) [$($_.PSChildName)]" }
+          # Bundles first (they remove their own MSIs), then any MSI left over. The launcher
+          # ("Python Launcher") doesn't match and stays; the apps handle an existing launcher.
+          foreach ($entry in $entries | Where-Object { $_.QuietUninstallString -and -not $_.WindowsInstaller }) {
+            Write-Output "Removing bundle $($entry.DisplayName)"
+            $process = Start-Process cmd.exe -ArgumentList "/c $($entry.QuietUninstallString)" -Wait -PassThru -NoNewWindow
+            Write-Output "  exit code $($process.ExitCode)"
+          }
+          # In reverse install order, as Python's own uninstaller does: removing a part runs
+          # python.exe (Executables), so Executables and then Core Interpreter go last. Removed
+          # earlier, every later part fails with 1603.
+          $rank = { if ($_.DisplayName -match 'Core Interpreter') { 2 } elseif ($_.DisplayName -match 'Executables') { 1 } else { 0 } }
+          $failed = @()
+          foreach ($entry in $entries | Where-Object { $_.WindowsInstaller -eq 1 -and $_.PSChildName -match '^\{' } | Sort-Object $rank, DisplayName) {
+            if (-not (Test-Path (Join-Path $entry.PSParentPath $entry.PSChildName))) { continue }  # removed with its bundle
+            Write-Output "Removing MSI $($entry.DisplayName) $($entry.PSChildName)"
+            $process = Start-Process msiexec.exe -ArgumentList "/x $($entry.PSChildName) /qn /norestart" -Wait -PassThru
+            Write-Output "  exit code $($process.ExitCode)"
+            if ($process.ExitCode -notin 0, 1605, 3010) { $failed += $entry.DisplayName }
+          }
+          Get-ChildItem 'HKLM:\SOFTWARE\Python\PythonCore' -ErrorAction SilentlyContinue |
+            ForEach-Object { Write-Output "Still registered: Python $($_.PSChildName) ($((Get-ItemProperty $_.PSPath).Version))" }
+          # A half-removed Python breaks the tests in confusing ways (its registry settings point
+          # pip at the old standard library), so stop here instead.
+          if ($failed) { Write-Output "::error::Could not remove: $($failed -join ', ')"; exit 1 }
+
+      - name: Install, detect and uninstall ${{ matrix.app }}
+        run: python tools/test_app.py "${{ matrix.app }}"
+
+      # Artifact names can't contain "/".
+      - name: Name the logs
+        id: logs
+        if: always()
+        shell: pwsh
+        run: '"name=test-logs-$("${{ matrix.app }}".Replace("/", "-"))" >> $env:GITHUB_OUTPUT'
+
+      # Each command's output and exit code, and the Intune logs folder (the apps' own logs).
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ${{ steps.logs.outputs.name }}
+          path: out/_test/
+          retention-days: 14
+          if-no-files-found: ignore
 
   # The GitHub Pages site: every app's download, Intune settings and detection, from main.
   # Runs after the builds (or when none were needed), so it links to this run's packages.

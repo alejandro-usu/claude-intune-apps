@@ -15,8 +15,10 @@ The output has the same layout as Microsoft's Win32 Content Prep Tool:
 MSI setup files need olefile (pip install olefile); nothing else does.
 
 Usage:
-    intunewin.py pack   <source_dir> <setup_file> <output_dir>
-    intunewin.py verify <package.intunewin>
+    intunewin.py pack    <source_dir> <setup_file> <output_dir>
+    intunewin.py verify  <package.intunewin>
+    intunewin.py extract <package.intunewin> <dest_dir>    verify, then unpack the content like
+                                                           the Intune agent does (tools/test_app.py)
 """
 import argparse
 import base64
@@ -142,8 +144,9 @@ def pack(source_dir, setup_file, output_dir):
     return output
 
 
-def verify(package):
-    """Check the MAC, decrypt, check the digest and list the content. Exits non-zero on failure."""
+def verify(package, extract_to=None):
+    """Check the MAC, decrypt, check the digest and list the content. Exits non-zero on failure.
+    With extract_to, also unpacks the content into that folder once every check has passed."""
     with zipfile.ZipFile(package) as outer, tempfile.TemporaryDirectory() as tmp:
         root = ET.fromstring(outer.read(METADATA))
         enc = root.find("EncryptionInfo")
@@ -183,11 +186,13 @@ def verify(package):
             if inner.testzip() is not None:
                 sys.exit("FAIL: corrupt content zip")
             names = inner.namelist()
-        if root.findtext("SetupFile") not in names:
-            sys.exit("FAIL: setup file missing from content")
-        msi_info = root.find("MsiInfo")
-        if root.findtext("SetupFile", "").lower().endswith(".msi") and msi_info is None:
-            sys.exit("FAIL: the setup file is an MSI, but Detection.xml has no MsiInfo")
+            if root.findtext("SetupFile") not in names:
+                sys.exit("FAIL: setup file missing from content")
+            msi_info = root.find("MsiInfo")
+            if root.findtext("SetupFile", "").lower().endswith(".msi") and msi_info is None:
+                sys.exit("FAIL: the setup file is an MSI, but Detection.xml has no MsiInfo")
+            if extract_to:
+                inner.extractall(extract_to)
 
     print(f"OK: {package}  setup file: {root.findtext('SetupFile')}")
     if msi_info is not None:
@@ -205,9 +210,14 @@ def main():
     p.add_argument("output_dir")
     v = sub.add_parser("verify", help="check a .intunewin package")
     v.add_argument("package")
+    x = sub.add_parser("extract", help="check a .intunewin package, then unpack its content")
+    x.add_argument("package")
+    x.add_argument("dest_dir")
     args = parser.parse_args()
     if args.command == "pack":
         pack(args.source_dir, args.setup_file, args.output_dir)
+    elif args.command == "extract":
+        verify(args.package, extract_to=args.dest_dir)
     else:
         verify(args.package)
 

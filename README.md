@@ -40,7 +40,9 @@ apps/
   _template/          starting point for a new app (never built)
 tools/
   build.py            builds one or all apps
-  intunewin.py        creates and verifies .intunewin files on any OS
+  intunewin.py        creates, verifies and unpacks .intunewin files on any OS
+  test_app.py         installs, detects and uninstalls an app on Windows, like Intune
+                      (CI runs it; see With GitHub Actions)
   msi.py              reads an MSI's product details, for intunewin.py and inspect_installer.py
   inspect_installer.py
                       names an installer's type and suggests its Intune commands
@@ -52,8 +54,8 @@ tools/
 site/
   build.py            generates the website from apps/ (template.html is its page)
 .github/workflows/
-  build.yml           checks every app, builds the ones a push changed, publishes releases
-                      and the website
+  build.yml           checks every app, builds and tests the ones a push changed, publishes
+                      releases and the website
 ```
 
 An app is named by its path under `apps/`, such as `Python/3.14`. That's the name `build.py`
@@ -123,7 +125,8 @@ Then:
    detection rule. `python3 tools/inspect_installer.py <Product>/<Series>` names the
    installer's type and prints its commands as README rows, and for an MSI its detection rule
    too (see [Silent install switches](#silent-install-switches)).
-5. Build it locally (below), or push and let CI build it.
+5. Build it locally (below), or push and let CI build it. CI also installs, detects and
+   uninstalls it on a Windows runner, so a wrong command or detection rule shows up there first.
 
 Before assigning a new app widely, test it on one pilot device: install, detection, uninstall,
 and anything that should happen for users (sign in as a test user). Copy
@@ -290,11 +293,42 @@ installers in a folder with the app's `source\` files and run
 On every push that touches `apps/`, `tools/`, `site/` or the workflow, `build.yml`:
 1. checks every `app.json`, and every `.ps1` in `apps/` and `tools/`, for syntax errors
 2. builds the apps whose folders changed, plus the apps that depend on them (`dependsOn`), or
-   all of them when the build itself changed: `tools/build.py`, `tools/intunewin.py`,
-   `tools/msi.py` or the workflow. The other tools only help write apps, so changing them
-   builds nothing.
-3. on `main` only: publishes a release for each built app with `"release": true`, then
+   all of them when the build or test itself changed: `tools/build.py`, `tools/intunewin.py`,
+   `tools/msi.py`, `tools/test_app.py` or the workflow. The other tools only help write apps,
+   so changing them builds nothing.
+3. tests each of those apps on a Windows runner (below), next to the builds
+4. on `main` only: publishes a release for each built app with `"release": true`, then
    rebuilds the [website](#website)
+
+### Windows install tests
+
+For each app it builds, CI's **test** job runs `tools/test_app.py` on a GitHub-hosted Windows
+runner, a fresh, throwaway machine with admin rights (free for public repos). It works from the
+app's README, so it tests what you paste into Intune:
+
+1. builds the `.intunewin` and unpacks it, like the Intune agent does
+2. installs the app it depends on (`dependsOn`) first, and checks that app's detection
+3. checks the app's detection rule says **not installed**
+4. runs the README's **Install command** as SYSTEM, from 32-bit `cmd.exe` in the package
+   folder, as the 32-bit Intune agent does, so `powershell.exe` and `msiexec.exe` start as 32-bit
+   and the scripts' 64-bit relaunch is exercised; then checks detection says **installed**
+5. runs the **Uninstall command** the same way, and checks detection says **not installed** again
+
+Detection is the README's **Detection rule** table (Registry or MSI rules, evaluated like Intune:
+the operator, the comparison type, the 32-bit setting) or the app's `Detect.ps1`, run as SYSTEM.
+Exit codes follow Intune's defaults: 0, 1707, 3010 and 1641 succeed, and 1618 (another
+installation in progress) is retried. Each command's output and the Intune logs folder (where
+the apps write their logs) are uploaded as the `test-logs-<Product>-<Series>` artifact.
+
+What it can't show, so still pilot on a device:
+- **Windows 11:** the runners are Windows Server (2025 for `windows-latest`).
+- **Signed-in users:** Active Setup, per-user settings, anything at sign-in.
+- **Restarts,** and **Intune itself:** retries over hours, dependencies and supersedence as
+  Intune applies them, Company Portal, or an app that updates itself later (Box Tools).
+
+The test doesn't hold up the builds, releases or the website; a failure marks the run and the
+commit. To run it on your own test VM: `python tools/test_app.py <app>`, as an admin. It really
+installs and uninstalls the app, so only on a machine you can throw away.
 
 To skip the builds for a push, put `[skip build]` in its commit message; the checks and the
 website still run. It's for build changes that can't change an existing package, such as
