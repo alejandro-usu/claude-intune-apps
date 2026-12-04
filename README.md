@@ -302,7 +302,8 @@ installers in a folder with the app's `source\` files and run
 
 ### With GitHub Actions
 
-On every push that touches `apps/`, `tools/`, `site/` or the workflow, `build.yml`:
+On every push that touches `apps/`, `tools/`, `site/`, the Worker (`worker.js`,
+`wrangler.jsonc`) or the workflow, `build.yml`:
 1. checks every `app.json`, and every `.ps1` in `apps/` and `tools/`, for syntax errors
 2. builds the apps whose folders changed, plus the apps that depend on them (`dependsOn`), or
    all of them when the build or test itself changed: `tools/build.py`, `tools/intunewin.py`,
@@ -310,7 +311,7 @@ On every push that touches `apps/`, `tools/`, `site/` or the workflow, `build.ym
    so changing them builds nothing.
 3. tests each of those apps on a Windows runner (below), next to the builds
 4. on `main` only: publishes a release for each built app with `"release": true`, then
-   rebuilds the [website](#website)
+   rebuilds the [website](#website) and deploys it to GitHub Pages and the Cloudflare Worker
 
 ### Windows install tests
 
@@ -407,18 +408,19 @@ python3 site/build.py      # -> _site/index.html
 One-time setup: in the repo's **Settings → Pages**, set **Source** to **GitHub Actions**.
 
 The site is also at https://alejandro-usu.dev/intune-apps/, served by a Cloudflare Worker
-(`worker.js`, `wrangler.jsonc`) from the copy of `_site/` uploaded with it, so it changes only
-when the Worker is deployed again. The Worker also redirects the path from before the repo was
-renamed, `/claude-intune-apps/`, to the same page there. To deploy it, build the site with
-GitHub's data, as the workflow's `site` job does, then upload it:
+(`worker.js`, `wrangler.jsonc`) from the copy of `_site/` uploaded with it. The Worker also
+redirects the path from before the repo was renamed, `/claude-intune-apps/`, to the same page
+there. The `site` job deploys it right after GitHub Pages, on every run on `main` including the
+daily one, so both stay the same. It skips that step, and says so in the run's summary, until the
+repo has two **Actions secrets** (**Settings → Secrets and variables → Actions → New repository
+secret**):
+- `CLOUDFLARE_API_TOKEN`: a token from the Cloudflare dashboard's **Account API tokens** page
+  (**Create Token**, then **Edit Cloudflare Workers** under **Permission policies**), limited to
+  your account and the `alejandro-usu.dev` zone
+- `CLOUDFLARE_ACCOUNT_ID`: **Workers & Pages → Account Details → Account ID** in the dashboard
 
-```sh
-mkdir -p .cache
-gh api repos/alejandro-usu/intune-apps/releases --paginate --jq '.[] | tojson' > .cache/releases.jsonl
-gh api repos/alejandro-usu/intune-apps/actions/artifacts --paginate --jq '.artifacts[] | tojson' > .cache/artifacts.jsonl
-python3 site/build.py --releases .cache/releases.jsonl --artifacts .cache/artifacts.jsonl
-npx wrangler deploy
-```
+To deploy by hand instead, build `_site/` with GitHub's data as the `site` job does, then run
+`npx wrangler deploy`.
 
 ## App logos
 
