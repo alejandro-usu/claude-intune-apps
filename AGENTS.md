@@ -91,8 +91,10 @@ Follow [Adding an app](README.md#adding-an-app) and
   jobs must pass. When `test` fails, its `test-logs-<Product>-<Series>` artifact has each
   command's output and the apps' own logs.
 - Changes to `tools/build.py`, `tools/intunewin.py`, `tools/msi.py`, `tools/test_app.py` or the
-  workflow rebuild and retest every app. Put `[skip build]` in the commit message and PR title
-  for changes that can't affect a package.
+  workflow's build or test job rebuild every app, but the Windows test only reruns for packages
+  whose fingerprint changed (what it installs, the README's settings and detection tables,
+  `Detect.ps1`, the test itself). Put `[skip build]` in the commit message and PR title for
+  changes that can't affect a package.
 - Commit messages: a short summary, prefixed with the app or area when it helps, for example
   `Box Tools: uninstall copes with a self-update in progress (revision 2)`.
 - Finish by telling the person what to change in Intune and what to pilot on one device. CI

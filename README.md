@@ -309,9 +309,12 @@ On every push that touches `apps/`, `tools/`, `site/`, the Worker (`worker.js`,
 1. checks every `app.json`, and every `.ps1` in `apps/` and `tools/`, for syntax errors
 2. builds the apps whose folders changed, plus the apps that depend on them (`dependsOn`), or
    all of them when the build or test itself changed: `tools/build.py`, `tools/intunewin.py`,
-   `tools/msi.py`, `tools/test_app.py` or the workflow. The other tools only help write apps,
-   so changing them builds nothing.
-3. tests each of those apps on a Windows runner (below), next to the builds
+   `tools/msi.py`, `tools/test_app.py` or the workflow's `build` or `test` job. It compares a
+   push with the commit before it, and a new branch's first push with `main`, so a pull request
+   builds only what it changes. The other tools only help write apps, so changing them builds
+   nothing.
+3. tests each of those apps on a Windows runner (below), next to the builds, unless that exact
+   package already passed
 4. on `main` only: publishes a release for each built app with `"release": true`, then
    rebuilds the [website](#website) and deploys it to GitHub Pages and the Cloudflare Worker
 
@@ -334,6 +337,14 @@ the operator, the comparison type, the 32-bit setting) or the app's `Detect.ps1`
 Exit codes follow Intune's defaults: 0, 1707, 3010 and 1641 succeed, and 1618 (another
 installation in progress) is retried. Each command's output and the Intune logs folder (where
 the apps write their logs) are uploaded as the `test-logs-<Product>-<Series>` artifact.
+
+Before installing anything, the job fingerprints everything the test uses: the unpacked package
+and the one it depends on, the README's **Intune app settings** and **Detection rule** tables,
+`Detect.ps1`, `tools/test_app.py`, `tools/intunewin.py` and the test job itself. If a package with
+that fingerprint already passed, on `main` or earlier on the same branch, the job skips the test
+and its summary links the run where it passed. So a change to `tools/build.py` that leaves the
+packages the same rebuilds every app but retests none of them, and an edit to an app's README
+outside those two tables doesn't retest it. Runs started by hand (**Run workflow**) always test.
 
 What it can't show, so still pilot on a device:
 - **Windows 11:** the runners are Windows Server (2025 for `windows-latest`).
