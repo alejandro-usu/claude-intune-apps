@@ -5,17 +5,17 @@ Only for a throwaway Windows machine, such as the GitHub Actions Windows runner 
 uses, or a test VM: it really installs and uninstalls software. Needs admin rights, Python 3.9+
 and pip install cryptography olefile.
 
-For the app, after installing the app it depends on (dependsOn) the same way:
-  1. builds the .intunewin with build.py and unpacks it with intunewin.py, as the Intune agent
-     unpacks it on a device
-  2. checks that the detection rule says "not installed"
-  3. runs the README's install command as SYSTEM, from 32-bit cmd.exe in the package folder.
+First it builds the .intunewin of the app, and of the app it depends on (dependsOn), with
+build.py, and unpacks them with intunewin.py, as the Intune agent unpacks them on a device. Then,
+for the app, after installing the app it depends on the same way:
+  1. checks that the detection rule says "not installed"
+  2. runs the README's install command as SYSTEM, from 32-bit cmd.exe in the package folder.
      Intune's agent is 32-bit, so powershell.exe and msiexec.exe start as their 32-bit copies,
      as on a device, and the scripts' relaunch as 64-bit PowerShell gets tested too.
-  4. checks the detection rule: the README's "### Detection rule" table (Registry or MSI), or
+  3. checks the detection rule: the README's "### Detection rule" table (Registry or MSI), or
      Detect.ps1, run as SYSTEM in 64-bit PowerShell (or 32-bit, if the README says Yes to "Run
      script as 32-bit process"). A script detects the app when it exits 0 and writes to stdout.
-  5. runs the README's uninstall command the same way, and checks detection says "not installed"
+  4. runs the README's uninstall command the same way, and checks detection says "not installed"
 
 The README's return codes must be "defaults": 0 and 1707 succeed, 3010 and 1641 succeed with a
 restart (not done here), and 1618 (another installation in progress) is retried.
@@ -26,10 +26,20 @@ those. GitHub's runners also run Windows Server, not Windows 11.
 
 Work files, command output and a copy of the Intune logs folder go to out/_test/.
 
+The packages' fingerprint (out/_test/fingerprint.json) hashes everything the test depends on:
+for the app and the app it depends on, the unpacked package's files, the README's Intune app
+settings and detection rule tables and Detect.ps1; plus this script, intunewin.py and the CI job
+that runs them. CI skips the test when a package with the same fingerprint already passed, so a
+change elsewhere (in build.py, say) that leaves the package the same isn't tested again.
+
 Usage:
     python tools/test_app.py BoxTools/4
+    python tools/test_app.py --prepare BoxTools/4    (CI) only build, unpack and fingerprint
+    python tools/test_app.py --prepared BoxTools/4   (CI) then test what --prepare unpacked
 """
 import argparse
+import hashlib
+import json
 import os
 import re
 import shutil
@@ -276,20 +286,93 @@ def expect_detection(app, wanted, when):
     ok(f"{app}: {'detected' if wanted else 'not detected'} {when} ({why})")
 
 
-# --- Test --------------------------------------------------------------------------------------
+# --- Packages and their fingerprint ---------------------------------------------------------
+
+def chain_of(app):
+    """The app and the apps it depends on (dependsOn), in install order: dependencies first."""
+    chain, current = [app], build.load_manifest(app).get("dependsOn")
+    while current:
+        chain.insert(0, current)
+        current = build.load_manifest(current).get("dependsOn")
+    return chain
+
+
+def content_dir(app):
+    """Where unpack() puts the app's unpacked package."""
+    return os.path.join(WORK, "content", app.replace("/", "-"))
+
 
 def unpack(app):
     import intunewin
     package = build.build(app)
-    content = os.path.join(WORK, "content", app.replace("/", "-"))
+    content = content_dir(app)
     shutil.rmtree(content, ignore_errors=True)
     intunewin.verify(package, extract_to=content)
     return content
 
 
+def sha256_file(path):
+    digest = hashlib.sha256()
+    with open(path, "rb") as f:
+        for block in iter(lambda: f.read(1 << 20), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def sha256_json(value):
+    return hashlib.sha256(json.dumps(value, sort_keys=True).encode()).hexdigest()
+
+
+def fingerprint(app):
+    """(fingerprint, its parts): a hash of everything the test of `app` depends on, once its
+    packages are unpacked. For the app and each app it depends on: the unpacked package's files,
+    the README's Intune app settings and detection rule tables (as written, and as this script
+    reads them) and Detect.ps1. Plus this script, intunewin.py and the CI job that runs them
+    (TEST_JOB, from the workflow). Nothing else, so a change elsewhere (in build.py, say) that
+    leaves the packages the same gives the same fingerprint."""
+    tools = os.path.dirname(os.path.abspath(__file__))
+    parts = {name: sha256_file(os.path.join(tools, name)) for name in ("test_app.py", "intunewin.py")}
+    parts["test job"] = os.environ.get("TEST_JOB", "")
+    for each in chain_of(app):
+        tables = {heading: [[key, value, build.plain(key), build.plain(value)]
+                            for key, value in build.section_table(readme(each), heading)]
+                  for heading in ("## Intune app settings", "### Detection rule")}
+        content = content_dir(each)
+        files = sorted([os.path.relpath(os.path.join(root, name), content).replace(os.sep, "/"),
+                        sha256_file(os.path.join(root, name))]
+                       for root, _, names in os.walk(content) for name in names)
+        script = os.path.join(build.APPS, each, "Detect.ps1")
+        parts[each] = {
+            "package files": sha256_json(files),
+            "README tables": sha256_json(tables),
+            "Detect.ps1": sha256_file(script) if os.path.isfile(script) else None,
+        }
+    return sha256_json(parts), parts
+
+
+def write_fingerprint(app):
+    """Save the fingerprint to out/_test/fingerprint.json, with this CI run's address, and in CI
+    as this step's outputs: fingerprint, and key, the cache key the workflow marks a pass with."""
+    value, parts = fingerprint(app)
+    run = None
+    if os.environ.get("GITHUB_RUN_ID"):
+        run = (f'{os.environ["GITHUB_SERVER_URL"]}/{os.environ["GITHUB_REPOSITORY"]}'
+               f'/actions/runs/{os.environ["GITHUB_RUN_ID"]}')
+    with open(os.path.join(WORK, "fingerprint.json"), "w", encoding="utf-8") as f:
+        json.dump({"app": app, "fingerprint": value, "parts": parts, "run": run}, f, indent=2)
+        f.write("\n")
+    print(f"\nFingerprint: {value}", flush=True)
+    if os.environ.get("GITHUB_OUTPUT"):
+        with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as f:
+            f.write(f"fingerprint={value}\n")
+            f.write(f"key=test-passed-{app.replace('/', '-')}-{value[:32]}\n")
+
+
+# --- Test --------------------------------------------------------------------------------------
+
 def install(app, when=""):
     install_cmd, _, _ = settings(app)
-    content = unpack(app)
+    content = content_dir(app)
     step(f"Install {app}{when}")
     run_command(f"install {app}", install_cmd, content)
     expect_detection(app, True, "after install")
@@ -299,23 +382,38 @@ def install(app, when=""):
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("app", help="app name, its path under apps/ (for example BoxTools/4)")
-    app = parser.parse_args().app
-    if os.name != "nt":
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--prepare", action="store_true",
+                      help="only build and unpack the packages and fingerprint them (for CI)")
+    mode.add_argument("--prepared", action="store_true",
+                      help="test the packages an earlier --prepare unpacked (for CI)")
+    args = parser.parse_args()
+    app = args.app
+    if os.name != "nt" and not args.prepare:
         sys.exit("test_app.py runs on Windows only; it installs software, so use a throwaway machine.")
     if app not in build.app_names():
         sys.exit(f"Unknown app '{app}'. Known apps: {', '.join(build.app_names())}")
 
-    shutil.rmtree(WORK, ignore_errors=True)
-    os.makedirs(os.path.join(WORK, "runs"))
+    chain = chain_of(app)
+    if args.prepared:
+        missing = [each for each in chain if not os.path.isdir(content_dir(each))]
+        if missing:
+            sys.exit(f"Nothing unpacked for {', '.join(missing)}: run with --prepare first.")
+    else:
+        shutil.rmtree(WORK, ignore_errors=True)
+        os.makedirs(os.path.join(WORK, "runs"))
+        for each in chain:
+            step(f"Build and unpack {each}")
+            unpack(each)
+        write_fingerprint(app)
+        if args.prepare:
+            return
+
     # Every Intune device has this folder (the agent's), and the README commands log to it.
     # msiexec can't create it: without it, /l*v fails with 1622.
     os.makedirs(INTUNE_LOGS, exist_ok=True)
-    chain, current = [], build.load_manifest(app).get("dependsOn")
-    while current:
-        chain.insert(0, current)
-        current = build.load_manifest(current).get("dependsOn")
     try:
-        for dependency in chain:
+        for dependency in chain[:-1]:
             install(dependency, " (dependency)")
         _, uninstall_cmd, _ = settings(app)
         step(f"Before installing {app}")

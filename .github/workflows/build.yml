@@ -1,13 +1,15 @@
 name: Build Intune packages
 
 # On push: checks every app, then builds the apps whose folders changed and the apps that depend
-# on them (all apps when the build itself changed: BUILD_FILES below). "[skip build]" in the pushed
-# commit's message skips the builds; the checks and the site still run.
+# on them (all apps when the build itself changed: BUILD_FILES below, or this workflow's build or
+# test job). It compares with the commit before the push, or, for a new branch, with main.
+# "[skip build]" in the pushed commit's message skips the builds; the checks and the site still run.
 # On demand (Actions tab → Run workflow): builds the named app, all of them, or none.
 # Daily: builds nothing and refreshes the site, so it stops offering CI builds once they expire.
 # Each app it builds is also installed, detected and uninstalled on a Windows runner, the way
-# Intune does it (tools/test_app.py, the test job). The builds, releases and site don't wait for
-# it; a failure shows on the run and the commit.
+# Intune does it (tools/test_app.py, the test job), unless that exact package already passed with
+# nothing the test uses changed; runs started on demand always test. The builds, releases and site
+# don't wait for it; a failure shows on the run and the commit.
 # On main, it also publishes a GitHub Release for apps with "release": true in app.json, and
 # rebuilds the GitHub Pages site (site/) last, so it links to what this run built. It deploys the
 # same site to the Cloudflare Worker (worker.js) at alejandro-usu.dev/intune-apps/ too, when the
@@ -38,6 +40,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       apps: ${{ steps.plan.outputs.apps }}
+      test_job: ${{ steps.plan.outputs.test_job }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -47,7 +50,8 @@ jobs:
         with:
           python-version: '3.12'
 
-      - run: pip install cryptography
+      # PyYAML compares the workflow's build and test jobs before and after a push.
+      - run: pip install cryptography pyyaml
 
       - name: Validate manifests
         run: python tools/build.py --check
@@ -73,17 +77,45 @@ jobs:
           INPUT_APP: ${{ inputs.app }}
           BEFORE: ${{ github.event.before }}
           HEAD_MESSAGE: ${{ github.event.head_commit.message }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
           python - <<'EOF'
-          import json, os, subprocess, sys
+          import hashlib, json, os, subprocess, sys
+          import yaml
           sys.path.insert(0, "tools")
           import build
 
-          # The files that make and test the packages: changing one rebuilds and retests every app.
-          # The other tools only help write apps, so changing them builds nothing.
-          BUILD_FILES = {"tools/build.py", "tools/intunewin.py", "tools/msi.py", "tools/test_app.py",
-                         ".github/workflows/build.yml"}
+          # The files that make and test the packages: changing one rebuilds every app, and the
+          # test job retests each one whose package or test changed (its fingerprint). The other
+          # tools only help write apps, so changing them builds nothing.
+          BUILD_FILES = {"tools/build.py", "tools/intunewin.py", "tools/msi.py", "tools/test_app.py"}
+          # The workflow counts too, but only when its build or test job changed.
+          WORKFLOW = ".github/workflows/build.yml"
 
+
+          def git(*args):
+              return subprocess.run(["git", *args], capture_output=True, text=True)
+
+
+          def jobs(workflow, names):
+              """The workflow's jobs with these names, as canonical JSON to compare or hash."""
+              parsed = yaml.safe_load(workflow) or {}
+              return json.dumps({name: parsed.get("jobs", {}).get(name) for name in names}, sort_keys=True)
+
+
+          def base_commit():
+              """The commit to compare this push with: the one before it, or, for a new branch (or
+              one whose earlier commit is gone after a force-push), where it left the default
+              branch. None if there's neither."""
+              before = os.environ.get("BEFORE", "")
+              if before.strip("0") and git("cat-file", "-e", before + "^{commit}").returncode == 0:
+                  return before
+              fork = git("merge-base", "origin/" + (os.environ.get("DEFAULT_BRANCH") or "main"), "HEAD")
+              return fork.stdout.strip() if fork.returncode == 0 else None
+
+
+          with open(WORKFLOW, encoding="utf-8") as f:
+              workflow = f.read()
           known = build.app_names()
           event = os.environ["EVENT"]
           if event == "schedule":
@@ -101,24 +133,35 @@ jobs:
           elif "[skip build]" in os.environ.get("HEAD_MESSAGE", ""):
               apps = []  # for changes that can't change any existing package
           else:
-              before = os.environ.get("BEFORE", "")
-              diff = subprocess.run(["git", "diff", "--name-only", before, "HEAD"], capture_output=True, text=True)
-              if not before.strip("0") or diff.returncode != 0:
-                  apps = known  # new branch or unknown base: build everything
+              base = base_commit()
+              diff = git("diff", "--name-only", base, "HEAD") if base else None
+              if diff is None or diff.returncode != 0:
+                  apps = known  # nothing to compare with: build everything
               else:
-                  changed = diff.stdout.split()
-                  if BUILD_FILES & set(changed):
+                  print(f"Changes since {base[:12]}:", *diff.stdout.split(), sep="\n  ")
+                  changed = set(diff.stdout.split())
+                  workflow_changed = WORKFLOW in changed and (
+                      jobs(git("show", f"{base}:{WORKFLOW}").stdout, ["build", "test"])
+                      != jobs(workflow, ["build", "test"]))
+                  if BUILD_FILES & changed or workflow_changed:
                       apps = known
                   else:
                       # A changed file belongs to the app whose folder contains it.
                       apps = {a for a in known if any(p.startswith(f"apps/{a}/") for p in changed)}
-                      # Rebuild apps that depend on a changed app, since their artifact name
-                      # includes its version.
-                      apps |= {a for a in known if build.load_manifest(a).get("dependsOn") in apps}
+                      # And every app that depends on one of those, directly or not: its artifact
+                      # name includes that app's version, and its test installs that app first.
+                      while True:
+                          more = {a for a in known if build.load_manifest(a).get("dependsOn") in apps} - apps
+                          if not more:
+                              break
+                          apps |= more
                       apps = sorted(apps)
           print("Apps to build:", apps or "none")
+          # Part of each test's fingerprint: a change to the test job retests every package.
+          test_job = hashlib.sha256(jobs(workflow, ["test"]).encode()).hexdigest()[:16]
           with open(os.environ["GITHUB_OUTPUT"], "a") as f:
               f.write(f"apps={json.dumps(apps)}\n")
+              f.write(f"test_job={test_job}\n")
           EOF
 
   build:
@@ -214,6 +257,8 @@ jobs:
   # say "not installed", then "installed", then "not installed". The app it depends on is installed
   # first. It builds its own package from the same pinned files, so it doesn't wait for the build
   # job. See tools/test_app.py for what this can't show (signed-in users, restarts, Intune itself).
+  # It skips a package that already passed with nothing the test uses changed (its fingerprint),
+  # on main or earlier on the same branch, except in runs started on demand.
   test:
     needs: check
     if: needs.check.outputs.apps != '[]'
@@ -234,10 +279,42 @@ jobs:
 
       - run: pip install cryptography olefile
 
+      # Builds and unpacks the package, and the app it depends on, and fingerprints everything the
+      # test uses: the unpacked files, the README's Intune settings and detection tables,
+      # Detect.ps1, test_app.py, intunewin.py and this job (fingerprint() in tools/test_app.py).
+      - name: Build, unpack and fingerprint ${{ matrix.app }}
+        id: prepare
+        env:
+          TEST_JOB: ${{ needs.check.outputs.test_job }}
+        run: python tools/test_app.py --prepare "${{ matrix.app }}"
+
+      # Whether a package with this fingerprint already passed, on main or earlier on this branch,
+      # in which case the test would only repeat it. A hit restores that run's fingerprint.json,
+      # which links the run.
+      - name: Look for an earlier pass
+        id: passed
+        if: github.event_name != 'workflow_dispatch'
+        uses: actions/cache/restore@v4
+        with:
+          path: out/_test/fingerprint.json
+          key: ${{ steps.prepare.outputs.key }}
+
+      - name: Skip the test (already passed)
+        if: steps.passed.outputs.cache-hit == 'true'
+        shell: pwsh
+        env:
+          APP: ${{ matrix.app }}
+        run: |
+          $earlier = (Get-Content out/_test/fingerprint.json -Raw | ConvertFrom-Json).run
+          $message = "Skipped: this package, with the same README settings, detection and test, already passed in $earlier"
+          Write-Output $message
+          "### Windows test: $env:APP`n- $message`n" >> $env:GITHUB_STEP_SUMMARY
+
       # The runner image installs several Pythons for all users (its tool cache), so the Python
       # apps would find their version already there, or a newer patch they can't install over. A
       # device getting these apps doesn't have them. This job runs on setup-python's 3.12, above.
       - name: Remove the runner's preinstalled Python 3.13 and later
+        if: steps.passed.outputs.cache-hit != 'true'
         shell: pwsh
         run: |
           $roots = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall',
@@ -271,7 +348,17 @@ jobs:
           if ($failed) { Write-Output "::error::Could not remove: $($failed -join ', ')"; exit 1 }
 
       - name: Install, detect and uninstall ${{ matrix.app }}
-        run: python tools/test_app.py "${{ matrix.app }}"
+        if: steps.passed.outputs.cache-hit != 'true'
+        run: python tools/test_app.py --prepared "${{ matrix.app }}"
+
+      # Records the pass, so later runs skip this fingerprint. If the key already exists (a run
+      # started on demand repeats a test), it stays as it is.
+      - name: Remember the pass
+        if: steps.passed.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: out/_test/fingerprint.json
+          key: ${{ steps.prepare.outputs.key }}
 
       # Artifact names can't contain "/".
       - name: Name the logs
@@ -280,12 +367,15 @@ jobs:
         shell: pwsh
         run: '"name=test-logs-$("${{ matrix.app }}".Replace("/", "-"))" >> $env:GITHUB_OUTPUT'
 
-      # Each command's output and exit code, and the Intune logs folder (the apps' own logs).
+      # Each command's output and exit code, the Intune logs folder (the apps' own logs) and the
+      # fingerprint. Not the unpacked packages: PyCharm's is close to a gigabyte.
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: ${{ steps.logs.outputs.name }}
-          path: out/_test/
+          path: |
+            out/_test/
+            !out/_test/content/
           retention-days: 14
           if-no-files-found: ignore
 
