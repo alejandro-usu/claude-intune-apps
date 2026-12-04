@@ -350,7 +350,13 @@ jobs:
             echo "- Cloudflare: not deployed; the repo doesn't have the CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID secrets." >> "$GITHUB_STEP_SUMMARY"
           fi
 
-      # wrangler is pinned, so a new release can't change a deploy unnoticed.
+      # wrangler is pinned, and so is Node.js (wrangler 4.169.1 needs 22.12 or later), so a new
+      # release or runner image can't change a deploy unnoticed.
+      - uses: actions/setup-node@v4
+        if: steps.cloudflare.outputs.configured == 'true'
+        with:
+          node-version: '24'
+
       - name: Deploy to Cloudflare
         if: steps.cloudflare.outputs.configured == 'true'
         env:
