@@ -15,6 +15,9 @@ lists 10.0.8 as the latest Windows release checked on December 4, 2026. Version 
 points to Zotero's installer. The package is available as a CI artifact. Public GitHub Release
 publishing is disabled while redistribution terms for this package are unverified.
 
+Logo ([`logo.png`](logo.png)): the `zotero.exe` icon from `Zotero-10.0.8_x64_setup.exe`, 256×256
+frame, retrieved 2026-12-04.
+
 ## Build the package
 
 ```sh
