@@ -29,9 +29,8 @@ For each app, this script:
   2. stages source/ (optional) plus the downloads in out/<app>/staging/
   3. writes out/<app>/<setupFile stem>.intunewin and verifies it
   4. puts what Intune needs next to it, so out/<app>/ is everything to upload: Detect.ps1 (if
-     the app has one), "Intune logo.png" (logo-intune.png, if the app has a logo) and
-     "Intune settings.txt" (the README's Intune app settings and detection rule tables, as
-     plain text)
+     the app has one), "Intune logo.png" (logo-intune.png) and "Intune settings.txt" (the
+     README's Intune app settings and detection rule tables, as plain text)
 
 Usage:
     python3 tools/build.py Python/3.14         build one app (its path under apps/)
@@ -99,8 +98,9 @@ def load_manifest(app):
             errors.append(f'"dependsOn" must name another app ({", ".join(app_names())})')
     if "release" in manifest and not isinstance(manifest["release"], bool):
         errors.append('"release" must be true or false')
-    if os.path.isfile(os.path.join(app_dir, "logo.png")) != os.path.isfile(os.path.join(app_dir, "logo-intune.png")):
-        errors.append("logo.png and logo-intune.png go together (see App logos in the README)")
+    for logo in ("logo.png", "logo-intune.png"):
+        if not os.path.isfile(os.path.join(app_dir, logo)):
+            errors.append(f"the app's folder has no {logo} (see App logos in the README)")
     setup = manifest.get("setupFile")
     if isinstance(setup, str) and setup not in names and not os.path.isfile(os.path.join(app_dir, "source", setup)):
         errors.append(f'setupFile "{setup}" is neither in source/ nor one of the downloads')

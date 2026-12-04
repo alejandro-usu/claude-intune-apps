@@ -8,6 +8,7 @@ reference; the sections linked below explain each rule.
 Intune Win32 app packages. Each app is a folder `apps/<Product>/<Series>/` with:
 - `app.json`: its installers, pinned by URL and SHA-256
 - `README.md`: the Intune settings a person pastes into Intune, and why
+- `logo.png` and `logo-intune.png`: the app's logo, for the website and for Intune
 - `source/` (optional): scripts packaged with the installers
 - `Detect.ps1` (optional): a custom detection script
 
@@ -76,7 +77,10 @@ Follow [Adding an app](README.md#adding-an-app) and
    uninstall and troubleshoot it.
 5. A change to the package alone (a fixed script, same installer) bumps the revision in
    `app.json` (`4.32.0.1324` → `4.32.0.1324-2`), and the README says what changed.
-6. For a logo, follow [Finding a logo](README.md#finding-a-logo-instructions-for-an-ai-agent).
+6. Every app needs a logo: make `logo.png` by following
+   [Finding a logo](README.md#finding-a-logo-instructions-for-an-ai-agent), then
+   `logo-intune.png` from it with `tools/intune_logo.py`. `tools/build.py --check` fails
+   without them.
 
 ## Checking your work
 

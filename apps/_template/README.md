@@ -18,6 +18,9 @@ Say where the hash was checked (the vendor's published checksum, a signed releas
 Microsoft Store: say whether it's listed (`python3 tools/store_check.py "<APP NAME>"`) and, if it
 is, why it's packaged here instead.
 
+Logo ([`logo.png`](logo.png)): say where it came from, for example "the `example.exe` icon from
+`example-<VERSION>-x64.msi`, 256×256 frame, retrieved <date>" (see App logos in the repo README).
+
 ## Build
 
 ```sh

@@ -35,7 +35,7 @@ apps/
                       2026.2-Python3.14 and 2026.2-Python3.15)
       app.json        name, version, setup file, installer URLs + SHA-256
       README.md       Intune app settings and what the install does
-      logo.png        optional: the app's logo, transparent, for the website (see App logos)
+      logo.png        the app's logo, transparent, for the website (see App logos)
       logo-intune.png the same logo on a square colored from it, for Intune (tools/intune_logo.py)
       Detect.ps1      custom detection script, if the app needs one (uploaded to Intune
                       separately, not packaged)
@@ -103,7 +103,7 @@ Then decide whether the app needs scripts:
 - **No scripts:** the installer's own command line does everything, and Intune can detect it
   with a built-in rule (MSI product code, file version or registry value). Most MSIs and
   well-behaved EXE installers fit here. [Python/3.14](apps/Python/3.14/) is an example: just
-  `app.json` and a README.
+  `app.json`, a README and the logo.
 - **Scripts:** the install needs more than one step, such as extra configuration, firewall
   rules or per-user settings, or detection needs logic. [PyCharm/2026.2-Python3.15](apps/PyCharm/2026.2-Python3.15/) is an example.
 
@@ -133,7 +133,9 @@ Then:
    detection rule. `python3 tools/inspect_installer.py <Product>/<Series>` names the
    installer's type and prints its commands as README rows, and for an MSI its detection rule
    too (see [Silent install switches](#silent-install-switches)).
-5. Build it locally (below), or push and let CI build it. CI also installs, detects and
+5. Add the app's logo, `logo.png` and `logo-intune.png` (see [App logos](#app-logos)).
+   `tools/build.py --check` fails without them.
+6. Build it locally (below), or push and let CI build it. CI also installs, detects and
    uninstalls it on a Windows runner, so a wrong command or detection rule shows up there first.
 
 Before assigning a new app widely, test it on one pilot device: install, detection, uninstall,
@@ -393,7 +395,7 @@ are renders of it). For each app it shows:
 - the **Intune app settings** table from the app's README; clicking a command selects it for
   Ctrl+C (the page never writes to the clipboard, so ClickFix protections stay quiet)
 - the **Detection rule** table from the README, or `Detect.ps1` in full, with download
-- the app's `logo.png`, if it has one
+- the app's `logo.png`
 
 Nothing on the site is written separately, so keep those README tables in their current
 format: the `## Intune app settings` and `### Detection rule` headings, each followed by a
@@ -424,7 +426,7 @@ To deploy by hand instead, build `_site/` with GitHub's data as the `site` job d
 
 ## App logos
 
-An app with a logo has two files in its folder, both 256×256 PNGs:
+Every app has two logo files in its folder, both 256×256 PNGs:
 
 - **`logo.png`**, with a transparent background, for the website (which is dark).
 - **`logo-intune.png`**, the same logo on a full-bleed square colored from the logo itself, for
@@ -436,7 +438,7 @@ An app with a logo has two files in its folder, both 256×256 PNGs:
   behind the logo. It's in each download bundle as `Intune logo.png`, and on the website as
   **Intune logo**.
 
-`tools/build.py --check` fails if an app has one without the other.
+`tools/build.py --check` fails if an app is missing either one.
 
 ### Finding a logo (instructions for an AI agent)
 
