@@ -1,0 +1,15 @@
+{
+  "name": "Beekeeper Studio 6.3.5",
+  "version": "6.3.5",
+  "setupFile": "Install.ps1",
+  "downloads": [
+    {
+      "url": "https://github.com/beekeeper-studio/beekeeper-studio/releases/download/v6.3.5/Beekeeper-Studio-6.3.5.msi",
+      "sha256": "174f761359306b89c7ac47234914be8d5232409bc7bcfd0657b9db8a78338629"
+    },
+    {
+      "url": "https://download.visualstudio.microsoft.com/download/pr/78d061c5-9ef3-42ab-98ed-3309d1095dc4/9C02C9ED120F671B900E6B9471D890E3B2414117A7E53F4AE2E855466FA2B7C9/VC_redist.x64.exe",
+      "sha256": "9c02c9ed120f671b900e6b9471d890e3b2414117a7e53f4ae2e855466fa2b7c9"
+    }
+  ]
+}
