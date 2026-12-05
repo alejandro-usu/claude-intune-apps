@@ -23,6 +23,7 @@ any other agent at it before it starts.
 | [PyCharm/2026.2-Python3.15](apps/PyCharm/2026.2-Python3.15/) | The same PyCharm 2026.2.3, with Python 3.15 as the default interpreter. Depends on Python/3.15. Assign only one of the two PyCharm apps to a device. |
 | [BoxTools/4](apps/BoxTools/4/) | Box Tools 4.32.0.1324, machine-wide, which then updates itself. Needs .NET Framework 4.8, which Windows 10 and 11 already have (enforced with a requirement rule). |
 | [Zotero/10](apps/Zotero/10/) | Zotero 10.0.8, x64, all users, with Zotero's own updater |
+| [BeekeeperStudio/6](apps/BeekeeperStudio/6/) | Beekeeper Studio 6.3.5, x64, all users, from the vendor's MSI (no self-updates), plus the Visual C++ Redistributable it needs if the device lacks it |
 
 ## Layout
 
